@@ -20,6 +20,7 @@ import {
 } from 'lucide-react-native';
 
 import { api } from '../../convex/_generated/api';
+import { posthog } from '../lib/posthog';
 import { ProfileStackParamList } from '../navigation/TabNavigator';
 import { ProfileIdentity } from '../components/profile/ProfileIdentity';
 import { SettingsRow, SettingsGroup } from '../components/profile/SettingsRow';
@@ -241,7 +242,7 @@ export function ProfileScreen() {
       { text: 'Delete', style: 'destructive', onPress: () =>
         Alert.alert('Are you sure?', 'All your data will be gone forever.', [
           { text: 'Cancel', style: 'cancel' },
-          { text: 'Yes, delete everything', style: 'destructive', onPress: async () => { await deleteAccount(); handleSignOut(); } },
+          { text: 'Yes, delete everything', style: 'destructive', onPress: async () => { await deleteAccount(); posthog?.capture('account_deleted', { is_guest: isGuest }); handleSignOut(); } },
         ]),
       },
     ]);
@@ -322,7 +323,7 @@ export function ProfileScreen() {
                   </>
                 ) : (
                   <>
-                    <SettingsRow Icon={LogOut} tint={colors.textMuted} label="Sign out" danger onPress={handleSignOut} />
+                    <SettingsRow Icon={LogOut} tint={colors.textMuted} label="Sign out" danger onPress={() => { posthog?.capture('user_signed_out', { is_guest: isGuest }); handleSignOut(); }} />
                     {__DEV__ && (
                       <SettingsRow
                         Icon={RotateCcw}

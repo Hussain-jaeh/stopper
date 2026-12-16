@@ -6,11 +6,17 @@
   "build": {
     "development": {
       "developmentClient": true,
-      "distribution": "internal"
+      "distribution": "internal",
+      "env": {
+        "POSTHOG_PROJECT_TOKEN": "phc_D25dVZFqpR94yAozgM4WVLniWZ7qY4TSBkdemQ3eeNJ8",
+        "POSTHOG_HOST": "https://us.i.posthog.com"
+      }
     },
     "preview": {
       "distribution": "internal",
       "env": {
+        "POSTHOG_PROJECT_TOKEN": "phc_D25dVZFqpR94yAozgM4WVLniWZ7qY4TSBkdemQ3eeNJ8",
+        "POSTHOG_HOST": "https://us.i.posthog.com",
         "EXPO_PUBLIC_CONVEX_URL": "https://perceptive-sockeye-386.convex.cloud",
         "EXPO_PUBLIC_CONVEX_SITE_URL": "https://perceptive-sockeye-386.convex.site",
         "EXPO_PUBLIC_APP_API_SECRET": "02642584528a6c37201e4f101b5b93393e4d191ae7004786",
@@ -20,6 +26,8 @@
     "production": {
       "autoIncrement": true,
       "env": {
+        "POSTHOG_PROJECT_TOKEN": "phc_D25dVZFqpR94yAozgM4WVLniWZ7qY4TSBkdemQ3eeNJ8",
+        "POSTHOG_HOST": "https://us.i.posthog.com",
         "EXPO_PUBLIC_CONVEX_URL": "https://elated-pony-958.convex.cloud",
         "EXPO_PUBLIC_CONVEX_SITE_URL": "https://perceptive-sockeye-386.convex.site",
         "EXPO_PUBLIC_APP_API_SECRET": "02642584528a6c37201e4f101b5b93393e4d191ae7004786",

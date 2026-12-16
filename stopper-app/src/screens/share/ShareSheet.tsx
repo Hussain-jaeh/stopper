@@ -12,6 +12,7 @@ import { type as T } from '../../constants/typography';
 import { ShareCardView } from '../../components/share/ShareCardView';
 import { ShareData, ShareCardType, ShareFormat, FORMAT_SIZE, APP_URL } from '../../lib/shareCard';
 import { RootStackParamList } from '../../navigation/TabNavigator';
+import { posthog } from '../../lib/posthog';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 type Route = RouteProp<RootStackParamList, 'ShareSheet'>;
@@ -60,8 +61,19 @@ export function ShareSheet() {
     const { captureRef } = require('react-native-view-shot');
     return await captureRef(shotRef, { result: 'tmpfile', format: 'png', quality: 1, width: w, height: h });
   }
+  function trackShare(action: 'share' | 'save_image' | 'copy_link') {
+    posthog?.capture('progress_shared', {
+      action,
+      card_type: type,
+      format,
+      habit_shown: showHabit,
+      streak_days: d.days,
+    });
+  }
+
   async function onShare() {
     if (!canCapture) { Alert.alert('Add a photo first to share your win.'); return; }
+    trackShare('share');
     try {
       const uri = await capture();
       try {
@@ -91,6 +103,7 @@ export function ShareSheet() {
       if (status !== 'granted') { Alert.alert('Allow photo access to save your card.'); return; }
       const uri = await capture();
       await MediaLibrary.saveToLibraryAsync(uri);
+      trackShare('save_image');
       Alert.alert('Saved to Photos ✓');
     } catch { Alert.alert('Could not save — try again.'); }
   }
@@ -103,6 +116,7 @@ export function ShareSheet() {
     try {
       const { setStringAsync } = require('expo-clipboard');
       await setStringAsync(shareUrl);
+      trackShare('copy_link');
       Alert.alert('Link copied ✓');
     } catch {
       try { await Share.share({ message: shareUrl }); } catch {}

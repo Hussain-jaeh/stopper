@@ -16,12 +16,14 @@ import {
   PlusJakartaSans_700Bold,
   PlusJakartaSans_800ExtraBold,
 } from '@expo-google-fonts/plus-jakarta-sans';
-import { ConvexAuthProvider, useConvexAuth, useAuthActions } from '@convex-dev/auth/react';
+import { ConvexAuthProvider, useConvexAuth, useAuthActions, useAuthToken } from '@convex-dev/auth/react';
 import { ConvexReactClient, useQuery, useMutation } from 'convex/react';
 import * as SecureStore from 'expo-secure-store';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavigationContainer } from '@react-navigation/native';
 import Purchases from 'react-native-purchases';
+import { PostHogProvider } from 'posthog-react-native';
+import { posthog, syncPostHogIdentity, userIdFromAuthToken } from './src/lib/posthog';
 import { initPurchases, SUB_CACHE_KEY } from './src/lib/purchases';
 import { clearAuthIntent, isFirstEverLaunch } from './src/lib/session';
 import { syncMilestonesFromQuitDate, scheduleReminder } from './src/notifications/reminders';
@@ -95,7 +97,11 @@ const secureStorage = {
 class AppErrorBoundary extends Component<{ children: ReactNode }, { crashed: boolean; errorMsg: string }> {
   state = { crashed: false, errorMsg: '' };
   static getDerivedStateFromError(e: Error) { return { crashed: true, errorMsg: e?.message ?? String(e) }; }
-  componentDidCatch(e: Error) { console.error('[AppErrorBoundary]', e?.message, e?.stack); }
+  componentDidCatch(e: Error, info?: { componentStack?: string | null }) {
+    console.error('[AppErrorBoundary]', e?.message, e?.stack);
+    // Render errors are caught here, so they never reach the global handler in release builds.
+    posthog?.captureException(e, { componentStack: info?.componentStack ?? '' });
+  }
   render() {
     if (this.state.crashed) {
       return (
@@ -111,6 +117,11 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { crashed: boo
     }
     return this.props.children;
   }
+}
+
+// Provides the shared PostHog client to hooks; renders children as-is when PostHog is not configured.
+function PostHogGate({ children }: { children: ReactNode }) {
+  return posthog ? <PostHogProvider client={posthog}>{children}</PostHogProvider> : <>{children}</>;
 }
 
 export default function App() {
@@ -171,6 +182,7 @@ export default function App() {
     <SafeAreaProvider>
       <ConvexAuthProvider client={convex} storage={secureStorage}>
         <NavigationContainer>
+          <PostHogGate>
           <View style={styles.root}>
             <StatusBar style="light" />
             <AppErrorBoundary>
@@ -187,6 +199,7 @@ export default function App() {
               )}
             </AppErrorBoundary>
           </View>
+          </PostHogGate>
         </NavigationContainer>
       </ConvexAuthProvider>
     </SafeAreaProvider>
@@ -232,6 +245,7 @@ function useAppLock() {
 function AppContent({ onBootDone }: { onBootDone: () => void }) {
   const { isLoading, isAuthenticated } = useConvexAuth();
   const { signIn } = useAuthActions();
+  const authToken = useAuthToken();
   const profile = useQuery(api.users.getMyProfile);
   const recoveryProfile = useQuery(api.profiles.getProfile);
   const { locked, authenticate } = useAppLock();
@@ -295,6 +309,17 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
   useEffect(() => {
     if (isAuthenticated) void clearAuthIntent();
   }, [isAuthenticated]);
+
+  // Identify in PostHog by the Convex user id (stable primary key, read from the auth token's
+  // `sub`), and reset on sign-out. The token refreshes but the id does not, so this runs
+  // only when the signed-in user actually changes.
+  const authUserId = isAuthenticated ? userIdFromAuthToken(authToken) : null;
+  useEffect(() => {
+    if (isLoading) return;
+    // Signed in but the id is unreadable: leave identity alone rather than resetting.
+    if (isAuthenticated && !authUserId) return;
+    syncPostHogIdentity(authUserId);
+  }, [isLoading, isAuthenticated, authUserId]);
 
   // Signing out has to undo the per-process one-shots the routing effect keeps.
   // Without this rcCheckedRef stayed true for the life of the app process, so
@@ -458,6 +483,12 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
         }),
       ]);
 
+      posthog?.capture('onboarding_completed', {
+        habit_type: addictionType,
+        spending_tracked: !!state.spendingAmount,
+        reasons_count: state.reasons.size,
+      });
+
       syncMilestonesFromQuitDate(quitDate).catch(() => {});
       scheduleReminder().catch(() => {});
 
@@ -484,6 +515,7 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
   // the guest, then show the sign-up screens with guest mode hidden.
   const handleStartUpgrade = useCallback(async () => {
     upgradingRef.current = true;
+    posthog?.capture('guest_upgrade_started');
     try {
       migrationTicket.current = await issueMigrationTicket();
     } catch {
@@ -509,6 +541,7 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
       try { await redeemMigrationTicket({ token }); } catch {}
     }
     upgradingRef.current = false;
+    posthog?.capture('guest_upgrade_completed', { data_migrated: !!token });
     setPhase('app');
   }, [redeemMigrationTicket]);
 

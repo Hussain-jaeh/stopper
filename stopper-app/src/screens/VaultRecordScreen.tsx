@@ -9,6 +9,7 @@ import { useNavigation } from '@react-navigation/native';
 import { api } from '../../convex/_generated/api';
 import { AccountPrompt } from '../components/account/AccountPrompt';
 import { useGuestUpgrade } from '../auth/GuestUpgrade';
+import { posthog } from '../lib/posthog';
 import { colors, gradients } from '../constants/colors';
 import { shadow } from '../constants/spacing';
 import { useVideoRecorder } from '../recorder/useVideoRecorder';
@@ -56,6 +57,7 @@ export function VaultRecordScreen() {
         durationSeconds: clip.durationSeconds,
       });
       setSaveState('saved');
+      posthog?.capture('vault_recording_saved', { duration_seconds: clip.durationSeconds });
 
       // A vault message is the least replaceable thing in the app — it exists
       // nowhere else. This is the one moment where offering an account is a
