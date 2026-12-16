@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback, useRef, Component, type ReactNode } from 'react';
-import { View, Text, Pressable, ActivityIndicator, StyleSheet, AppState, AppStateStatus } from 'react-native';
+import React, { useState, useEffect, useCallback, useRef, Component, type ReactNode, useMemo } from 'react';
+import { View, Text, Pressable, ActivityIndicator, StyleSheet, AppState, AppStateStatus, Alert, Modal } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as ExpoSplash from 'expo-splash-screen';
@@ -20,10 +20,11 @@ import { ConvexAuthProvider, useConvexAuth, useAuthActions } from '@convex-dev/a
 import { ConvexReactClient, useQuery, useMutation } from 'convex/react';
 import * as SecureStore from 'expo-secure-store';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { NavigationContainer } from '@react-navigation/native';
+import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
+import { PostHogProvider, usePostHog } from 'posthog-react-native';
 import Purchases from 'react-native-purchases';
 import { initPurchases, SUB_CACHE_KEY } from './src/lib/purchases';
-import { clearAuthIntent, isFirstEverLaunch } from './src/lib/session';
+import { clearAuthIntent, isFirstEverLaunch, markManualSignOut } from './src/lib/session';
 import { syncMilestonesFromQuitDate, scheduleReminder } from './src/notifications/reminders';
 import { AuthFlow } from './src/auth/AuthFlow';
 import { GuestUpgradeProvider } from './src/auth/GuestUpgrade';
@@ -33,8 +34,12 @@ import { OnboardingState } from './src/onboarding/state';
 import { AuthState } from './src/auth/state';
 import { SplashScreen } from './src/components/splash/SplashScreen';
 import { PaywallScreen } from './src/screens/PaywallScreen';
+import { SubscriptionContext } from './src/context/SubscriptionContext';
+import { posthog } from './src/lib/analytics';
 import { colors } from './src/theme/tokens';
 import { api } from './convex/_generated/api';
+
+const navigationRef = createNavigationContainerRef<any>();
 
 ExpoSplash.preventAutoHideAsync().catch(() => {});
 try { initPurchases(); } catch {}
@@ -169,26 +174,34 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <ConvexAuthProvider client={convex} storage={secureStorage}>
-        <NavigationContainer>
-          <View style={styles.root}>
-            <StatusBar style="light" />
-            <AppErrorBoundary>
-              {fontsLoaded && (
-                <AppContent onBootDone={() => setBootDone(true)} />
-              )}
-              {(!fontsLoaded || showSplash) && (
-                <View style={StyleSheet.absoluteFill}>
-                  <SplashScreen
-                    minDurationMs={800}
-                    onFinish={() => setMinDone(true)}
-                  />
-                </View>
-              )}
-            </AppErrorBoundary>
-          </View>
-        </NavigationContainer>
-      </ConvexAuthProvider>
+      <PostHogProvider client={posthog}>
+        <ConvexAuthProvider client={convex} storage={secureStorage}>
+          <NavigationContainer
+            ref={navigationRef}
+            onStateChange={() => {
+              const route = navigationRef.getCurrentRoute()?.name;
+              if (route) posthog.screen(route);
+            }}
+          >
+            <View style={styles.root}>
+              <StatusBar style="light" />
+              <AppErrorBoundary>
+                {fontsLoaded && (
+                  <AppContent onBootDone={() => setBootDone(true)} />
+                )}
+                {(!fontsLoaded || showSplash) && (
+                  <View style={StyleSheet.absoluteFill}>
+                    <SplashScreen
+                      minDurationMs={800}
+                      onFinish={() => setMinDone(true)}
+                    />
+                  </View>
+                )}
+              </AppErrorBoundary>
+            </View>
+          </NavigationContainer>
+        </ConvexAuthProvider>
+      </PostHogProvider>
     </SafeAreaProvider>
   );
 }
@@ -231,7 +244,8 @@ function useAppLock() {
 
 function AppContent({ onBootDone }: { onBootDone: () => void }) {
   const { isLoading, isAuthenticated } = useConvexAuth();
-  const { signIn } = useAuthActions();
+  const { signIn, signOut } = useAuthActions();
+  const ph = usePostHog();
   const profile = useQuery(api.users.getMyProfile);
   const recoveryProfile = useQuery(api.profiles.getProfile);
   const { locked, authenticate } = useAppLock();
@@ -244,6 +258,8 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
   const savingOnboardingRef = useRef(false);
   const guestBootstrapRef = useRef(false);
   const [phase, setPhase] = useState<Phase>('loading');
+  const [isEntitled, setIsEntitled] = useState(false);
+  const [paywallModalVisible, setPaywallModalVisible] = useState(false);
   const bootDoneRef = useRef(false);
   const rcCheckedRef = useRef(false);
   const entitledRef = useRef<boolean | null>(null);
@@ -305,7 +321,17 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
     rcCheckedRef.current = false;
     entitledRef.current = null;
     notifScheduledRef.current = false;
+    setIsEntitled(false);
+    ph.reset();
   }, [isLoading, isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !profile || !('userId' in profile)) return;
+    ph.identify(profile.userId as string, {
+      displayName: profile.displayName,
+      habitType: profile.habitType,
+    });
+  }, [isAuthenticated, (profile as any)?.userId]);
 
   useEffect(() => {
     if (isLoading) return;
@@ -357,6 +383,7 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
     rcCheckedRef.current = true;
 
     if (SKIP_PAYWALL) {
+      setIsEntitled(true);
       setPhase('app');
       markBoot();
       return;
@@ -371,6 +398,7 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
     SecureStore.getItemAsync(SUB_CACHE_KEY).then(cached => {
       if (cached === 'true') {
         entitledRef.current = true;
+        setIsEntitled(true);
         setPhase('app');
         markBoot();
         // Re-verify in background — only update the cache, never interrupt an active session.
@@ -379,6 +407,7 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
           .then(info => {
             const hasSub = Object.keys(info.entitlements.active).length > 0;
             entitledRef.current = hasSub;
+            setIsEntitled(hasSub);
             SecureStore.setItemAsync(SUB_CACHE_KEY, hasSub ? 'true' : 'false').catch(() => {});
           })
           .catch(() => {});
@@ -389,9 +418,15 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
       rcGetCustomerInfo()
         .then(info => {
           const hasSub = Object.keys(info.entitlements.active).length > 0;
-          entitledRef.current = hasSub;
-          SecureStore.setItemAsync(SUB_CACHE_KEY, hasSub ? 'true' : 'false').catch(() => {});
-          setPhase(hasSub ? 'app' : 'paywall');
+          // Don't downgrade if the user purchased in this session before the RC
+          // check resolved — the stale callback would otherwise overwrite the
+          // cache and bounce them back to the paywall.
+          if (!entitledRef.current) {
+            entitledRef.current = hasSub;
+            setIsEntitled(hasSub);
+            SecureStore.setItemAsync(SUB_CACHE_KEY, hasSub ? 'true' : 'false').catch(() => {});
+          }
+          setPhase(prev => prev !== 'loading' ? prev : (hasSub ? 'app' : 'paywall'));
         })
         .catch(() => {
           // RC unavailable, or the 12s timeout fired. We only reach here when the
@@ -399,8 +434,8 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
           // subscriber — show the paywall rather than granting access. A real
           // subscriber whose check failed still has Restore Purchase there.
           // Granting instead made the paywall trivially bypassable offline.
-          entitledRef.current = false;
-          setPhase('paywall');
+          if (!entitledRef.current) entitledRef.current = false;
+          setPhase(prev => prev !== 'loading' ? prev : 'paywall');
         })
         .finally(markBoot);
     }).catch(() => {
@@ -408,15 +443,38 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
       rcGetCustomerInfo()
         .then(info => {
           const hasSub = Object.keys(info.entitlements.active).length > 0;
-          entitledRef.current = hasSub;
-          setPhase(hasSub ? 'app' : 'paywall');
+          if (!entitledRef.current) {
+            entitledRef.current = hasSub;
+            setIsEntitled(hasSub);
+          }
+          setPhase(prev => prev !== 'loading' ? prev : (hasSub ? 'app' : 'paywall'));
         })
-        .catch(() => { entitledRef.current = false; setPhase('paywall'); }) // Unverified: paywall, with Restore available
+        .catch(() => {
+          if (!entitledRef.current) entitledRef.current = false;
+          setPhase(prev => prev !== 'loading' ? prev : 'paywall'); // Unverified: paywall, with Restore available
+        })
         .finally(markBoot);
     });
     // `phase` is a dependency on purpose: handlers hand control back here by
     // setting 'loading', and this effect is what resolves it.
   }, [isLoading, isAuthenticated, profile, phase, bootstrapGuestSession]);
+
+  // The routing effect waits while getMyProfile is null, which it only is when
+  // the server sees no identity behind a session the client still holds. That
+  // is normally a moment between sessions; if it lasts, the session is stale
+  // (e.g. the account was deleted but sign-out never completed) and the user
+  // would sit on the spinner forever. Sign out so the auth screen takes over.
+  useEffect(() => {
+    if (phase !== 'loading' || isLoading || !isAuthenticated || profile !== null) return;
+    if (upgradingRef.current || savingOnboardingRef.current) return;
+    const timer = setTimeout(() => {
+      console.warn('[auth] Signed in but no profile after 10s; signing out the stale session.');
+      markManualSignOut()
+        .then(() => signOut())
+        .catch(() => { setPhase('auth'); markBoot(); });
+    }, 10_000);
+    return () => clearTimeout(timer);
+  }, [phase, isLoading, isAuthenticated, profile, signOut, markBoot]);
 
   const handleAuthenticated = useCallback((authState?: AuthState) => {
     if (authState?.displayName) appleDisplayName.current = authState.displayName;
@@ -461,22 +519,42 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
       syncMilestonesFromQuitDate(quitDate).catch(() => {});
       scheduleReminder().catch(() => {});
 
-      if (SKIP_PAYWALL) { entitledRef.current = true; setPhase('app'); return; }
+      if (SKIP_PAYWALL) { entitledRef.current = true; setIsEntitled(true); setPhase('app'); return; }
 
       // A subscription bought as a guest carries over to the account they create.
       const cached = await SecureStore.getItemAsync(SUB_CACHE_KEY).catch(() => null);
-      if (cached === 'true') { entitledRef.current = true; setPhase('app'); return; }
+      if (cached === 'true') { entitledRef.current = true; setIsEntitled(true); setPhase('app'); return; }
 
       entitledRef.current = false;
       setPhase('paywall');
+    } catch (e) {
+      // Phase is already 'loading' and the routing effect is told to stand
+      // aside while this runs, so a failed save used to leave the user on the
+      // spinner until they force-quit. Both mutations are upserts, so retrying
+      // with the same answers is safe and keeps everything they entered.
+      console.warn('[onboarding] Saving onboarding failed.', e);
+      Alert.alert(
+        "Couldn't save your answers",
+        'Check your internet connection and try again.',
+        [{ text: 'Try again', onPress: () => { void retryOnboardingRef.current?.(state); } }],
+        { cancelable: false },
+      );
     } finally {
       savingOnboardingRef.current = false;
     }
   }, [saveOnboarding, upsertProfile]);
+  const retryOnboardingRef = useRef<typeof handleOnboardingComplete | null>(null);
+  retryOnboardingRef.current = handleOnboardingComplete;
 
   const handlePurchase = useCallback(() => {
     entitledRef.current = true;
+    setIsEntitled(true);
     SecureStore.setItemAsync(SUB_CACHE_KEY, 'true').catch(() => {});
+    setPhase('app');
+  }, []);
+
+  const handleContinueFree = useCallback(() => {
+    setIsEntitled(false);
     setPhase('app');
   }, []);
 
@@ -512,6 +590,11 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
     setPhase('app');
   }, [redeemMigrationTicket]);
 
+  const subscriptionCtx = useMemo(() => ({
+    isEntitled,
+    showPaywall: () => setPaywallModalVisible(true),
+  }), [isEntitled]);
+
   let content: React.ReactNode;
   if (phase === 'loading') {
     content = (
@@ -522,7 +605,7 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
   } else if (phase === 'onboarding') {
     content = <OnboardingFlow startStep={2} onComplete={handleOnboardingComplete} initialName={appleDisplayName.current} />;
   } else if (phase === 'paywall') {
-    content = <PaywallScreen onPurchase={handlePurchase} />;
+    content = <PaywallScreen onPurchase={handlePurchase} onContinueFree={handleContinueFree} />;
   } else if (phase === 'upgrade') {
     content = <AuthFlow allowGuest={false} onAuthenticated={handleUpgraded} onCancel={handleCancelUpgrade} />;
   } else if (phase === 'app') {
@@ -533,14 +616,27 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
 
   return (
     <GuestUpgradeProvider onStartUpgrade={handleStartUpgrade}>
-      {content}
-      {locked && (
-        <Pressable onPress={authenticate} style={styles.lockScreen}>
-          <Text style={styles.lockIcon}>🔒</Text>
-          <Text style={styles.lockTitle}>Stopper is locked</Text>
-          <Text style={styles.lockSub}>Tap to authenticate</Text>
-        </Pressable>
-      )}
+      <SubscriptionContext.Provider value={subscriptionCtx}>
+        {content}
+        {locked && (
+          <Pressable onPress={authenticate} style={styles.lockScreen}>
+            <Text style={styles.lockIcon}>🔒</Text>
+            <Text style={styles.lockTitle}>Stopper is locked</Text>
+            <Text style={styles.lockSub}>Tap to authenticate</Text>
+          </Pressable>
+        )}
+        <Modal
+          visible={paywallModalVisible && phase === 'app'}
+          animationType="slide"
+          presentationStyle="pageSheet"
+          onRequestClose={() => setPaywallModalVisible(false)}
+        >
+          <PaywallScreen
+            onPurchase={() => { handlePurchase(); setPaywallModalVisible(false); }}
+            onContinueFree={() => setPaywallModalVisible(false)}
+          />
+        </Modal>
+      </SubscriptionContext.Provider>
     </GuestUpgradeProvider>
   );
 }

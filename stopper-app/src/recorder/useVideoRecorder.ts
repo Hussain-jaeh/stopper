@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CameraView, useCameraPermissions, useMicrophonePermissions } from 'expo-camera';
 import * as VideoThumbnails from 'expo-video-thumbnails';
+import * as ImagePicker from 'expo-image-picker';
 
 export const RECORD_LIMIT_S = 60;
 const COUNTDOWN_FROM = 3;
@@ -158,6 +159,45 @@ export function useVideoRecorder({ limitSeconds = RECORD_LIMIT_S, onRecorded }: 
     setFacing(f => (f === 'front' ? 'back' : 'front'));
   }, []);
 
+  const pickFromLibrary = useCallback(async () => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) return;
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['videos'],
+      allowsEditing: false,
+      quality: 1,
+    });
+
+    if (result.canceled || !result.assets?.[0]) return;
+    const asset = result.assets[0];
+    const videoUri = asset.uri;
+    const durationMs = (asset.duration ?? 0) * 1000;
+    const durationSeconds = Math.max(1, Math.round((asset.duration ?? 1)));
+
+    const next: Recording = { videoUri, thumbUri: null, durationSeconds };
+    setRecording(next);
+    setElapsed(durationSeconds);
+    setPhase('review');
+
+    setThumbPending(true);
+    try {
+      const { uri } = await VideoThumbnails.getThumbnailAsync(videoUri, {
+        time: Math.min(THUMB_AT_MS, durationMs),
+        quality: 0.6,
+      });
+      if (cancelled.current) return;
+      const withThumb = { ...next, thumbUri: uri };
+      setRecording(withThumb);
+      onRecorded?.(withThumb);
+    } catch {
+      if (cancelled.current) return;
+      onRecorded?.(next);
+    } finally {
+      if (!cancelled.current) setThumbPending(false);
+    }
+  }, [onRecorded]);
+
   return {
     cameraRef,
     /** CameraView needs a remount to actually switch lens — key it on this. */
@@ -176,5 +216,6 @@ export function useVideoRecorder({ limitSeconds = RECORD_LIMIT_S, onRecorded }: 
     stop,
     retake,
     reset,
+    pickFromLibrary,
   };
 }

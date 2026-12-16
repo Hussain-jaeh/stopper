@@ -14,17 +14,27 @@ import { colors, gradients } from '../constants/colors';
 import { spacing, radius, shadow } from '../constants/spacing';
 import { type } from '../constants/typography';
 import { RootStackParamList } from '../navigation/TabNavigator';
+import { useSubscription } from '../context/SubscriptionContext';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
 export function VaultScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<Nav>();
+  const { isEntitled, showPaywall } = useSubscription();
   const recordings = useQuery(api.vault.listRecordings) as Recording[] | undefined;
   const rename = useMutation(api.vault.renameRecording);
   const remove = useMutation(api.vault.deleteRecording);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
+
+  const handleRecord = () => {
+    if (!isEntitled && (recordings?.length ?? 0) >= 1) {
+      showPaywall();
+      return;
+    }
+    navigation.navigate('VaultRecord');
+  };
 
   const confirmDelete = (r: Recording) =>
     Alert.alert('Delete this message?', `"${r.title}" from day ${r.day} will be gone forever.`, [
@@ -83,7 +93,7 @@ export function VaultScreen() {
       />
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + 14 }]}>
-        <Pressable onPress={() => navigation.navigate('VaultRecord')} accessibilityRole="button" style={shadow.cta}>
+        <Pressable onPress={handleRecord} accessibilityRole="button" style={shadow.cta}>
           <LinearGradient colors={gradients.primary} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.cta}>
             <Video size={19} color={colors.onAccent} />
             <Text style={styles.ctaTxt}>Record a new message</Text>

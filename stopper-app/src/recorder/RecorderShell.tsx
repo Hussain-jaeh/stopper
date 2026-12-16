@@ -27,6 +27,8 @@ interface Props {
   reviewActions: React.ReactNode;
   /** Replaces the whole centre + bottom area, for saving/saved states. */
   overlay?: React.ReactNode;
+  /** If provided, renders an "Import from library" button during the prep phase. */
+  onPickFromLibrary?: () => void;
 }
 
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -48,6 +50,7 @@ export function RecorderShell({
   reviewExtra,
   reviewActions,
   overlay,
+  onPickFromLibrary,
 }: Props) {
   const insets = useSafeAreaInsets();
   const { phase, countdown, elapsed, limitSeconds, facing, flipCamera, cameraRef, granted, requestPermissions } = recorder;
@@ -125,7 +128,14 @@ export function RecorderShell({
               </View>
             )}
             {phase === 'prep' && (
-              <Pressable onPress={recorder.start} accessibilityLabel="Start recording" style={styles.recBtn} />
+              <>
+                <Pressable onPress={recorder.start} accessibilityLabel="Start recording" style={styles.recBtn} />
+                {onPickFromLibrary && (
+                  <Pressable onPress={onPickFromLibrary} accessibilityLabel="Import from camera roll" style={styles.importBtn}>
+                    <Text style={styles.importTxt}>Import from camera roll</Text>
+                  </Pressable>
+                )}
+              </>
             )}
             {phase === 'recording' && (
               <Pressable onPress={recorder.stop} accessibilityLabel="Stop recording" style={[styles.recBtn, styles.stopBtn]}>
@@ -144,12 +154,12 @@ export function RecorderShell({
 
 export const recorderStyles = StyleSheet.create({
   ghost: {
-    flex: 1, height: 52, borderRadius: 16,
+    flex: 1, height: 52, borderRadius: 14,
     backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)',
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
   },
   ghostTxt: { fontSize: 15, fontWeight: '700', color: colors.white },
-  cta: { height: 52, borderRadius: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  cta: { height: 52, borderRadius: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   ctaTxt: { fontSize: 15, fontWeight: '800', color: colors.onAccent },
   h: { fontFamily: 'BricolageGrotesque_800ExtraBold', fontSize: 24, lineHeight: 30, color: colors.white, textAlign: 'center' },
   p: { fontSize: 14.5, color: 'rgba(255,255,255,0.65)', marginTop: 14, lineHeight: 21, textAlign: 'center' },
@@ -178,6 +188,11 @@ const styles = StyleSheet.create({
   recBtn: { width: 76, height: 76, borderRadius: 38, backgroundColor: '#FF4D4D', borderWidth: 5, borderColor: 'rgba(255,255,255,0.85)' },
   stopBtn: { backgroundColor: 'rgba(255,77,77,0.25)', alignItems: 'center', justifyContent: 'center' },
   stopSquare: { width: 26, height: 26, borderRadius: 7, backgroundColor: '#FF4D4D' },
-  allowBtn: { marginTop: 20, backgroundColor: colors.jade500, paddingHorizontal: 24, paddingVertical: 13, borderRadius: 16 },
+  allowBtn: { marginTop: 20, backgroundColor: colors.jade500, paddingHorizontal: 24, paddingVertical: 13, borderRadius: 14 },
   allowTxt: { fontSize: 15, fontWeight: '700', color: colors.white },
+  importBtn: {
+    paddingHorizontal: 20, paddingVertical: 10, borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)',
+  },
+  importTxt: { fontSize: 13.5, fontWeight: '600', color: 'rgba(255,255,255,0.72)' },
 });
