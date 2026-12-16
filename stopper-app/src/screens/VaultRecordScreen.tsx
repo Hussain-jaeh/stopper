@@ -129,6 +129,7 @@ export function VaultRecorder({ onClose, onDone, intention = false }: VaultRecor
       recorder={recorder}
       onClose={onClose}
       overlay={savingOverlay}
+      onPickFromLibrary={recorder.pickFromLibrary}
       prepTitle={intention ? `Day 1. Why are\nyou doing this?` : `What do you want\nfuture you to remember?`}
       prepBody={`Speak like you're talking to a friend.\n30–60 seconds. Only you will ever see this.`}
       reviewTitle="Keep this one?"

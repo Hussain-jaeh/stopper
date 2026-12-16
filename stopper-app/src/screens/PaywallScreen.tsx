@@ -31,6 +31,7 @@ const BENEFITS: [React.ComponentType<any>, string][] = [
 
 interface Props {
   onPurchase: () => void;
+  onContinueFree?: () => void;
 }
 
 const PREVIEW_PLANS: RCPlan[] = [
@@ -38,7 +39,7 @@ const PREVIEW_PLANS: RCPlan[] = [
   { pkg: null as any, id: 'monthly', label: 'Monthly', priceString: '$3.99', subLabel: '$3.99 billed monthly', best: false },
 ];
 
-export function PaywallScreen({ onPurchase }: Props) {
+export function PaywallScreen({ onPurchase, onContinueFree }: Props) {
   const insets = useSafeAreaInsets();
   const { signOut } = useAuthActions();
   const { isGuest } = useGuestUpgrade();
@@ -85,10 +86,13 @@ export function PaywallScreen({ onPurchase }: Props) {
     }
   };
 
-  // The way back out. A subscription is still required to use Stopper, so this
-  // returns to the sign-in screen rather than unlocking anything — it exists so
-  // the paywall isn't a dead end the user can only escape by force-quitting.
   const handleExit = () => {
+    // Freemium: non-guest users with a free-continue path just dismiss.
+    if (onContinueFree && !isGuest) {
+      onContinueFree();
+      return;
+    }
+
     const leave = async () => {
       await markManualSignOut();
       await SecureStore.deleteItemAsync(SUB_CACHE_KEY).catch(() => {});

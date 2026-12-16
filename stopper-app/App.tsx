@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback, useRef, Component, type ReactNode } from 'react';
-import { View, Text, Pressable, ActivityIndicator, StyleSheet, AppState, AppStateStatus, Alert } from 'react-native';
+import React, { useState, useEffect, useCallback, useRef, Component, type ReactNode, useMemo } from 'react';
+import { View, Text, Pressable, ActivityIndicator, StyleSheet, AppState, AppStateStatus, Alert, Modal } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as ExpoSplash from 'expo-splash-screen';
@@ -33,6 +33,7 @@ import { OnboardingState } from './src/onboarding/state';
 import { AuthState } from './src/auth/state';
 import { SplashScreen } from './src/components/splash/SplashScreen';
 import { PaywallScreen } from './src/screens/PaywallScreen';
+import { SubscriptionContext } from './src/context/SubscriptionContext';
 import { colors } from './src/theme/tokens';
 import { api } from './convex/_generated/api';
 
@@ -244,6 +245,8 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
   const savingOnboardingRef = useRef(false);
   const guestBootstrapRef = useRef(false);
   const [phase, setPhase] = useState<Phase>('loading');
+  const [isEntitled, setIsEntitled] = useState(false);
+  const [paywallModalVisible, setPaywallModalVisible] = useState(false);
   const bootDoneRef = useRef(false);
   const rcCheckedRef = useRef(false);
   const entitledRef = useRef<boolean | null>(null);
@@ -305,6 +308,7 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
     rcCheckedRef.current = false;
     entitledRef.current = null;
     notifScheduledRef.current = false;
+    setIsEntitled(false);
   }, [isLoading, isAuthenticated]);
 
   useEffect(() => {
@@ -357,6 +361,7 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
     rcCheckedRef.current = true;
 
     if (SKIP_PAYWALL) {
+      setIsEntitled(true);
       setPhase('app');
       markBoot();
       return;
@@ -371,6 +376,7 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
     SecureStore.getItemAsync(SUB_CACHE_KEY).then(cached => {
       if (cached === 'true') {
         entitledRef.current = true;
+        setIsEntitled(true);
         setPhase('app');
         markBoot();
         // Re-verify in background — only update the cache, never interrupt an active session.
@@ -379,6 +385,7 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
           .then(info => {
             const hasSub = Object.keys(info.entitlements.active).length > 0;
             entitledRef.current = hasSub;
+            setIsEntitled(hasSub);
             SecureStore.setItemAsync(SUB_CACHE_KEY, hasSub ? 'true' : 'false').catch(() => {});
           })
           .catch(() => {});
@@ -389,9 +396,15 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
       rcGetCustomerInfo()
         .then(info => {
           const hasSub = Object.keys(info.entitlements.active).length > 0;
-          entitledRef.current = hasSub;
-          SecureStore.setItemAsync(SUB_CACHE_KEY, hasSub ? 'true' : 'false').catch(() => {});
-          setPhase(hasSub ? 'app' : 'paywall');
+          // Don't downgrade if the user purchased in this session before the RC
+          // check resolved — the stale callback would otherwise overwrite the
+          // cache and bounce them back to the paywall.
+          if (!entitledRef.current) {
+            entitledRef.current = hasSub;
+            setIsEntitled(hasSub);
+            SecureStore.setItemAsync(SUB_CACHE_KEY, hasSub ? 'true' : 'false').catch(() => {});
+          }
+          setPhase(prev => prev !== 'loading' ? prev : (hasSub ? 'app' : 'paywall'));
         })
         .catch(() => {
           // RC unavailable, or the 12s timeout fired. We only reach here when the
@@ -399,8 +412,8 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
           // subscriber — show the paywall rather than granting access. A real
           // subscriber whose check failed still has Restore Purchase there.
           // Granting instead made the paywall trivially bypassable offline.
-          entitledRef.current = false;
-          setPhase('paywall');
+          if (!entitledRef.current) entitledRef.current = false;
+          setPhase(prev => prev !== 'loading' ? prev : 'paywall');
         })
         .finally(markBoot);
     }).catch(() => {
@@ -408,10 +421,16 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
       rcGetCustomerInfo()
         .then(info => {
           const hasSub = Object.keys(info.entitlements.active).length > 0;
-          entitledRef.current = hasSub;
-          setPhase(hasSub ? 'app' : 'paywall');
+          if (!entitledRef.current) {
+            entitledRef.current = hasSub;
+            setIsEntitled(hasSub);
+          }
+          setPhase(prev => prev !== 'loading' ? prev : (hasSub ? 'app' : 'paywall'));
         })
-        .catch(() => { entitledRef.current = false; setPhase('paywall'); }) // Unverified: paywall, with Restore available
+        .catch(() => {
+          if (!entitledRef.current) entitledRef.current = false;
+          setPhase(prev => prev !== 'loading' ? prev : 'paywall'); // Unverified: paywall, with Restore available
+        })
         .finally(markBoot);
     });
     // `phase` is a dependency on purpose: handlers hand control back here by
@@ -478,11 +497,11 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
       syncMilestonesFromQuitDate(quitDate).catch(() => {});
       scheduleReminder().catch(() => {});
 
-      if (SKIP_PAYWALL) { entitledRef.current = true; setPhase('app'); return; }
+      if (SKIP_PAYWALL) { entitledRef.current = true; setIsEntitled(true); setPhase('app'); return; }
 
       // A subscription bought as a guest carries over to the account they create.
       const cached = await SecureStore.getItemAsync(SUB_CACHE_KEY).catch(() => null);
-      if (cached === 'true') { entitledRef.current = true; setPhase('app'); return; }
+      if (cached === 'true') { entitledRef.current = true; setIsEntitled(true); setPhase('app'); return; }
 
       entitledRef.current = false;
       setPhase('paywall');
@@ -507,7 +526,13 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
 
   const handlePurchase = useCallback(() => {
     entitledRef.current = true;
+    setIsEntitled(true);
     SecureStore.setItemAsync(SUB_CACHE_KEY, 'true').catch(() => {});
+    setPhase('app');
+  }, []);
+
+  const handleContinueFree = useCallback(() => {
+    setIsEntitled(false);
     setPhase('app');
   }, []);
 
@@ -543,6 +568,11 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
     setPhase('app');
   }, [redeemMigrationTicket]);
 
+  const subscriptionCtx = useMemo(() => ({
+    isEntitled,
+    showPaywall: () => setPaywallModalVisible(true),
+  }), [isEntitled]);
+
   let content: React.ReactNode;
   if (phase === 'loading') {
     content = (
@@ -553,7 +583,7 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
   } else if (phase === 'onboarding') {
     content = <OnboardingFlow startStep={2} onComplete={handleOnboardingComplete} initialName={appleDisplayName.current} />;
   } else if (phase === 'paywall') {
-    content = <PaywallScreen onPurchase={handlePurchase} />;
+    content = <PaywallScreen onPurchase={handlePurchase} onContinueFree={handleContinueFree} />;
   } else if (phase === 'upgrade') {
     content = <AuthFlow allowGuest={false} onAuthenticated={handleUpgraded} onCancel={handleCancelUpgrade} />;
   } else if (phase === 'app') {
@@ -564,14 +594,27 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
 
   return (
     <GuestUpgradeProvider onStartUpgrade={handleStartUpgrade}>
-      {content}
-      {locked && (
-        <Pressable onPress={authenticate} style={styles.lockScreen}>
-          <Text style={styles.lockIcon}>🔒</Text>
-          <Text style={styles.lockTitle}>Stopper is locked</Text>
-          <Text style={styles.lockSub}>Tap to authenticate</Text>
-        </Pressable>
-      )}
+      <SubscriptionContext.Provider value={subscriptionCtx}>
+        {content}
+        {locked && (
+          <Pressable onPress={authenticate} style={styles.lockScreen}>
+            <Text style={styles.lockIcon}>🔒</Text>
+            <Text style={styles.lockTitle}>Stopper is locked</Text>
+            <Text style={styles.lockSub}>Tap to authenticate</Text>
+          </Pressable>
+        )}
+        <Modal
+          visible={paywallModalVisible && phase === 'app'}
+          animationType="slide"
+          presentationStyle="pageSheet"
+          onRequestClose={() => setPaywallModalVisible(false)}
+        >
+          <PaywallScreen
+            onPurchase={() => { handlePurchase(); setPaywallModalVisible(false); }}
+            onContinueFree={() => setPaywallModalVisible(false)}
+          />
+        </Modal>
+      </SubscriptionContext.Provider>
     </GuestUpgradeProvider>
   );
 }

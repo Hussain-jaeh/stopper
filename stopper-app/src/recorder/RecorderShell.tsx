@@ -27,6 +27,8 @@ interface Props {
   reviewActions: React.ReactNode;
   /** Replaces the whole centre + bottom area, for saving/saved states. */
   overlay?: React.ReactNode;
+  /** If provided, renders an "Import from library" button during the prep phase. */
+  onPickFromLibrary?: () => void;
 }
 
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -48,6 +50,7 @@ export function RecorderShell({
   reviewExtra,
   reviewActions,
   overlay,
+  onPickFromLibrary,
 }: Props) {
   const insets = useSafeAreaInsets();
   const { phase, countdown, elapsed, limitSeconds, facing, flipCamera, cameraRef, granted, requestPermissions } = recorder;
@@ -125,7 +128,14 @@ export function RecorderShell({
               </View>
             )}
             {phase === 'prep' && (
-              <Pressable onPress={recorder.start} accessibilityLabel="Start recording" style={styles.recBtn} />
+              <>
+                <Pressable onPress={recorder.start} accessibilityLabel="Start recording" style={styles.recBtn} />
+                {onPickFromLibrary && (
+                  <Pressable onPress={onPickFromLibrary} accessibilityLabel="Import from camera roll" style={styles.importBtn}>
+                    <Text style={styles.importTxt}>Import from camera roll</Text>
+                  </Pressable>
+                )}
+              </>
             )}
             {phase === 'recording' && (
               <Pressable onPress={recorder.stop} accessibilityLabel="Stop recording" style={[styles.recBtn, styles.stopBtn]}>
@@ -180,4 +190,9 @@ const styles = StyleSheet.create({
   stopSquare: { width: 26, height: 26, borderRadius: 7, backgroundColor: '#FF4D4D' },
   allowBtn: { marginTop: 20, backgroundColor: colors.jade500, paddingHorizontal: 24, paddingVertical: 13, borderRadius: 14 },
   allowTxt: { fontSize: 15, fontWeight: '700', color: colors.white },
+  importBtn: {
+    paddingHorizontal: 20, paddingVertical: 10, borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)',
+  },
+  importTxt: { fontSize: 13.5, fontWeight: '600', color: 'rgba(255,255,255,0.72)' },
 });
