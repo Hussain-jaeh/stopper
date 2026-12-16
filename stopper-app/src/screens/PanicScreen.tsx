@@ -17,6 +17,7 @@ import {
 import { PanicCta, TextButton } from '../components/panic/PanicChrome';
 import { CravingVaultPrompt } from '../components/vault/VaultPrompts';
 import { syncMilestoneNotifications } from '../notifications/reminders';
+import { posthog } from '../lib/posthog';
 import { colors } from '../constants/colors';
 import { RootStackParamList } from '../navigation/TabNavigator';
 
@@ -48,9 +49,14 @@ export function PanicScreen() {
 
   const close = () => navigation.goBack();
 
-  const onMadeIt = () => { logResistedUrge(); setStep('win'); };
+  const onMadeIt = () => {
+    logResistedUrge();
+    posthog?.capture('urge_resisted', { loop_sessions: loopSessions, current_streak: p.streak });
+    setStep('win');
+  };
   const onReset = (trigger?: string) => {
     logRelapse({ trigger });
+    posthog?.capture('relapse_logged', { source: 'panic', ...(trigger ? { trigger } : {}), streak_before: p.streak });
     // The streak is now 0; schedule from there rather than from the clock.
     syncMilestoneNotifications(0).catch(() => {});
     setStep('reset');

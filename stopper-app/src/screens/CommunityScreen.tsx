@@ -16,6 +16,7 @@ import { CreateCircleModal } from '../components/community/CreateCircleModal';
 import { CommentSheet } from '../components/community/CommentSheet';
 import { DashboardSkeleton } from '../components/dashboard/states';
 import { GuestGate, useGuestUpgrade } from '../auth/GuestUpgrade';
+import { posthog } from '../lib/posthog';
 import { colors } from '../constants/colors';
 import { spacing, radius } from '../constants/spacing';
 import { RootStackParamList } from '../navigation/TabNavigator';
@@ -64,10 +65,16 @@ export function CommunityScreen() {
 
   const handlePost = async (body: string, circleId?: string, mediaStorageId?: string, mediaType?: 'image' | 'video', thumbStorageId?: string) => {
     await createPost({ type: 'post', body, circleId: circleId as any, mediaStorageId: mediaStorageId as any, mediaType, thumbStorageId: thumbStorageId as any });
+    posthog?.capture('post_created', {
+      in_circle: !!circleId,
+      media_type: mediaType ?? 'none',
+      source: 'community',
+    });
   };
 
   const handleCreateCircle = async (name: string, iconKey: string, tint: string, description?: string) => {
     const circleId = await createCircle({ name, iconKey, tint, description });
+    posthog?.capture('circle_created', { icon_key: iconKey, has_description: !!description });
     navigation.navigate('CircleDetail', { circleId: circleId as string, name, tint, iconKey });
   };
 

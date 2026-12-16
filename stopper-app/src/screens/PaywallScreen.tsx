@@ -9,6 +9,7 @@ import {
 import Purchases, { PurchasesError, PURCHASES_ERROR_CODE } from 'react-native-purchases';
 import * as SecureStore from 'expo-secure-store';
 import { useAuthActions } from '@convex-dev/auth/react';
+import { posthog } from '../lib/posthog';
 import { PlanOption } from '../components/paywall/PlanOption';
 import { RCPlan, mapPackages, SUB_CACHE_KEY } from '../lib/purchases';
 import { markManualSignOut } from '../lib/session';
@@ -47,6 +48,10 @@ export function PaywallScreen({ onPurchase }: Props) {
   const [restoring, setRestoring] = useState(false);
 
   useEffect(() => {
+    posthog?.capture('paywall_viewed', { is_guest: isGuest });
+  }, []);
+
+  useEffect(() => {
     Purchases.getOfferings()
       .then(offerings => {
         const pkgs = offerings.current?.availablePackages ?? [];
@@ -72,6 +77,12 @@ export function PaywallScreen({ onPurchase }: Props) {
     setPurchasing(true);
     try {
       await Purchases.purchasePackage(selected.pkg);
+      posthog?.capture('subscription_purchased', {
+        plan_id: selected.id,
+        plan_label: selected.label,
+        price: selected.pkg.product.price,
+        currency: selected.pkg.product.currencyCode,
+      });
       onPurchase();
     } catch (e) {
       const err = e as PurchasesError;
@@ -88,6 +99,7 @@ export function PaywallScreen({ onPurchase }: Props) {
   // the paywall isn't a dead end the user can only escape by force-quitting.
   const handleExit = () => {
     const leave = async () => {
+      posthog?.capture('paywall_dismissed', { is_guest: isGuest });
       await markManualSignOut();
       await SecureStore.deleteItemAsync(SUB_CACHE_KEY).catch(() => {});
       signOut();
@@ -118,6 +130,7 @@ export function PaywallScreen({ onPurchase }: Props) {
       const info = await Purchases.restorePurchases();
       const active = Object.keys(info.entitlements.active).length > 0;
       if (active) {
+        posthog?.capture('subscription_restored');
         onPurchase();
       } else {
         Alert.alert('No active subscription', 'We could not find an active subscription linked to your account.');

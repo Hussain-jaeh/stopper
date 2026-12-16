@@ -22,6 +22,7 @@ import { InviteCard } from '../components/share/InviteCard';
 import { SpendingSettings, savedTotal, fmtMoney } from '../lib/money';
 import { ShareData, isShareMilestone } from '../lib/shareCard';
 import { syncMilestoneNotifications } from '../notifications/reminders';
+import { posthog } from '../lib/posthog';
 import { colors } from '../constants/colors';
 import { spacing } from '../constants/spacing';
 import { RootStackParamList } from '../navigation/TabNavigator';
@@ -151,6 +152,12 @@ export function DashboardScreen({ onStartOnboarding }: Props) {
 
   const handleCheckIn = useCallback(async (mood: string, cravingLevel: number, note?: string) => {
     await checkIn({ mood, cravingLevel, note });
+    posthog?.capture('check_in_completed', {
+      mood,
+      craving_level: cravingLevel,
+      has_note: !!note,
+      current_streak: data?.currentStreak ?? 0,
+    });
     const day = await claimMilestone();
     if (day) {
       setTimeout(() => setMilestoneDay(day), 400);
@@ -173,7 +180,12 @@ export function DashboardScreen({ onStartOnboarding }: Props) {
 
   const handleRelapse = useCallback(async (trigger: string, note?: string) => {
     await logRelapse({ trigger, note });
-  }, [logRelapse]);
+    posthog?.capture('relapse_logged', {
+      source: 'dashboard',
+      trigger,
+      streak_before: data?.currentStreak ?? 0,
+    });
+  }, [logRelapse, data?.currentStreak]);
 
   const content = (() => {
     if (data === undefined) return <DashboardSkeleton />;

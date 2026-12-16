@@ -12,6 +12,7 @@ import { api } from '../../convex/_generated/api';
 import { PostCard, Post } from '../components/community/PostCard';
 import { PostComposerModal } from '../components/community/PostComposerModal';
 import { CommentSheet } from '../components/community/CommentSheet';
+import { posthog } from '../lib/posthog';
 import { colors } from '../constants/colors';
 import { radius, spacing } from '../constants/spacing';
 import { type } from '../constants/typography';
@@ -53,6 +54,11 @@ export function CircleDetailScreen() {
 
   const handlePost = async (body: string, _circleId?: string, mediaStorageId?: string, mediaType?: 'image' | 'video', thumbStorageId?: string) => {
     await createPost({ type: 'post', body, circleId: circleId as any, mediaStorageId: mediaStorageId as any, mediaType, thumbStorageId: thumbStorageId as any });
+    posthog?.capture('post_created', {
+      in_circle: true,
+      media_type: mediaType ?? 'none',
+      source: 'circle',
+    });
   };
 
   return (

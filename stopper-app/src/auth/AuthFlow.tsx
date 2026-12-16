@@ -6,6 +6,7 @@ import * as WebBrowser from 'expo-web-browser';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Linking from 'expo-linking';
 import { colors } from '../theme/tokens';
+import { posthog } from '../lib/posthog';
 import { AuthState, freshAuthState } from './state';
 import { AuthLandingScreen } from './screens/AuthLandingScreen';
 import { SignUpScreen } from './screens/SignUpScreen';
@@ -69,6 +70,7 @@ export function AuthFlow({ initialRoute = 'landing', onAuthenticated, allowGuest
     setSignUpError(undefined);
     try {
       await signIn('password', { flow: 'signUp', email: state.email, password: state.password });
+      posthog?.capture('user_signed_up', { method: 'password' });
       go('success');
     } catch (e: any) {
       setSignUpError(friendlyError(e?.message ?? '', 'signUp'));
@@ -89,6 +91,7 @@ export function AuthFlow({ initialRoute = 'landing', onAuthenticated, allowGuest
     setSignInError(undefined);
     try {
       await signIn('password', { flow: 'signIn', email: state.email, password: state.password });
+      posthog?.capture('user_signed_in', { method: 'password' });
       go('success');
     } catch (e: any) {
       setSignInError(friendlyError(e?.message ?? '', 'signIn'));
@@ -125,6 +128,7 @@ export function AuthFlow({ initialRoute = 'landing', onAuthenticated, allowGuest
         return;
       }
       await (signIn as Function)(undefined, { code });
+      posthog?.capture('user_signed_in', { method: 'google' });
       go('success');
     } catch (e: any) {
       console.warn('[auth/google] threw', e?.message, e);
@@ -146,6 +150,7 @@ export function AuthFlow({ initialRoute = 'landing', onAuthenticated, allowGuest
       const appleDisplayName = [given, family].filter(Boolean).join(' ');
       if (appleDisplayName) setState({ displayName: appleDisplayName });
       await signIn('apple', { identityToken: credential.identityToken });
+      posthog?.capture('user_signed_in', { method: 'apple' });
       go('success');
     } catch (e: any) {
       if (e.code === 'ERR_REQUEST_CANCELED') return;
@@ -159,6 +164,7 @@ export function AuthFlow({ initialRoute = 'landing', onAuthenticated, allowGuest
   const handleContinueAsGuest = () => withLoading(async () => {
     try {
       await signIn('anonymous');
+      posthog?.capture('guest_session_started');
       onAuthenticated?.(state);
     } catch (e: any) {
       Alert.alert('Could not continue', e?.message ?? 'Please try again.');
