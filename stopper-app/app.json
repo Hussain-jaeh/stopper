@@ -79,7 +79,8 @@
       "expo-sharing",
       "./plugins/withPodDeploymentTarget",
       "./plugins/withSigningTeam",
-      "./plugins/withSceneLifecycle"
+      "./plugins/withSceneLifecycle",
+      "expo-localization"
     ],
     "extra": {
       "eas": {
