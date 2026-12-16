@@ -20,7 +20,8 @@ import { ConvexAuthProvider, useConvexAuth, useAuthActions } from '@convex-dev/a
 import { ConvexReactClient, useQuery, useMutation } from 'convex/react';
 import * as SecureStore from 'expo-secure-store';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { NavigationContainer } from '@react-navigation/native';
+import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
+import { PostHogProvider, usePostHog } from 'posthog-react-native';
 import Purchases from 'react-native-purchases';
 import { initPurchases, SUB_CACHE_KEY } from './src/lib/purchases';
 import { clearAuthIntent, isFirstEverLaunch, markManualSignOut } from './src/lib/session';
@@ -34,8 +35,11 @@ import { AuthState } from './src/auth/state';
 import { SplashScreen } from './src/components/splash/SplashScreen';
 import { PaywallScreen } from './src/screens/PaywallScreen';
 import { SubscriptionContext } from './src/context/SubscriptionContext';
+import { posthog } from './src/lib/analytics';
 import { colors } from './src/theme/tokens';
 import { api } from './convex/_generated/api';
+
+const navigationRef = createNavigationContainerRef<any>();
 
 ExpoSplash.preventAutoHideAsync().catch(() => {});
 try { initPurchases(); } catch {}
@@ -170,26 +174,34 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <ConvexAuthProvider client={convex} storage={secureStorage}>
-        <NavigationContainer>
-          <View style={styles.root}>
-            <StatusBar style="light" />
-            <AppErrorBoundary>
-              {fontsLoaded && (
-                <AppContent onBootDone={() => setBootDone(true)} />
-              )}
-              {(!fontsLoaded || showSplash) && (
-                <View style={StyleSheet.absoluteFill}>
-                  <SplashScreen
-                    minDurationMs={800}
-                    onFinish={() => setMinDone(true)}
-                  />
-                </View>
-              )}
-            </AppErrorBoundary>
-          </View>
-        </NavigationContainer>
-      </ConvexAuthProvider>
+      <PostHogProvider client={posthog}>
+        <ConvexAuthProvider client={convex} storage={secureStorage}>
+          <NavigationContainer
+            ref={navigationRef}
+            onStateChange={() => {
+              const route = navigationRef.getCurrentRoute()?.name;
+              if (route) posthog.screen(route);
+            }}
+          >
+            <View style={styles.root}>
+              <StatusBar style="light" />
+              <AppErrorBoundary>
+                {fontsLoaded && (
+                  <AppContent onBootDone={() => setBootDone(true)} />
+                )}
+                {(!fontsLoaded || showSplash) && (
+                  <View style={StyleSheet.absoluteFill}>
+                    <SplashScreen
+                      minDurationMs={800}
+                      onFinish={() => setMinDone(true)}
+                    />
+                  </View>
+                )}
+              </AppErrorBoundary>
+            </View>
+          </NavigationContainer>
+        </ConvexAuthProvider>
+      </PostHogProvider>
     </SafeAreaProvider>
   );
 }
@@ -233,6 +245,7 @@ function useAppLock() {
 function AppContent({ onBootDone }: { onBootDone: () => void }) {
   const { isLoading, isAuthenticated } = useConvexAuth();
   const { signIn, signOut } = useAuthActions();
+  const ph = usePostHog();
   const profile = useQuery(api.users.getMyProfile);
   const recoveryProfile = useQuery(api.profiles.getProfile);
   const { locked, authenticate } = useAppLock();
@@ -309,7 +322,16 @@ function AppContent({ onBootDone }: { onBootDone: () => void }) {
     entitledRef.current = null;
     notifScheduledRef.current = false;
     setIsEntitled(false);
+    ph.reset();
   }, [isLoading, isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !profile || !('userId' in profile)) return;
+    ph.identify(profile.userId as string, {
+      displayName: profile.displayName,
+      habitType: profile.habitType,
+    });
+  }, [isAuthenticated, (profile as any)?.userId]);
 
   useEffect(() => {
     if (isLoading) return;
